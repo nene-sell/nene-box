@@ -3291,7 +3291,7 @@ function render(){
       return p.recentFeatured===true && c!=="收購區" && c!=="交換區";
     }
     if(activeCategory==="全部") return true;
-    if(activeCategory==="戒指") return String(p.category||"").startsWith("戒指限");
+    if(activeCategory==="戒指") return false;
     if(activeCategory==="作物") return String(p.category||"").startsWith("作物限");
     return p.category===activeCategory;
   });
@@ -3337,6 +3337,7 @@ $("#productCount").textContent=`${list.length} 件商品`;
     /^作物限[男女]$/.test(activeCategory) ? `作物｜${activeCategory.slice(2)}` :
     activeCategory;
   $("#grid").innerHTML="";
+  $("#empty").textContent=activeCategory==="戒指" ? "請先選擇限男或限女，即可查看戒指商品。" : "目前沒有符合條件的商品。";
   $("#empty").classList.toggle("hidden", list.length!==0);
 
   list.forEach(p=>{
@@ -4845,6 +4846,7 @@ $$(".tab").forEach(btn=>btn.onclick=(e)=>{
 
     activeCategory=group;
     activeGroup=group;
+    if(group==="戒指") box.querySelectorAll(".category-menu button").forEach(x=>x.classList.remove("active"));
     $$(".tab").forEach(x=>x.classList.remove("active"));
     btn.classList.add("active");
 
