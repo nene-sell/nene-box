@@ -3250,6 +3250,11 @@ function setQtyPickerLimit(control,limit){
   }
 }
 
+function displaySaleStock(qty, reserved=0, short=false){
+  const label=(!isAdmin() && qty>10) ? "庫存充足" : `${reserved>0?(short?"可購":"可購買"):"庫存"} ${qty}`;
+  return label+(reserved>0?`${short?"・":"｜"}預訂 ${!isAdmin()&&reserved>10?"10+":reserved}`:"");
+}
+
 function renderHomeRecent(){
   const host=document.getElementById("homeRecentGrid");
   if(!host)return;
@@ -3261,12 +3266,12 @@ function renderHomeRecent(){
     const reservedQty=getReserved(p);
     const totalAvailable=getAvailableStock(p);
     const sold=reservedQty<=0 && (syncedEntry(p) ? totalStock<=0 : (p.status==="sold" || totalStock<=0));
-    const statusText=sold ? "售完" : reservedQty>0 ? `可購買 ${totalAvailable}｜預訂 ${reservedQty}` : totalAvailable===0 ? "已售完" : `庫存 ${totalAvailable}`;
+    const statusText=sold ? "售完" : totalAvailable===0 && reservedQty===0 ? "已售完" : displaySaleStock(totalAvailable,reservedQty);
     const variants=getVariants(p);
     const defaultVariant=(variants.find(v=>variantAvailableStock(p,v.name)>0)?.name||variants[0]?.name||"");
     const limit=variants.length ? variantAvailableStock(p,defaultVariant) : getAvailableStock(p);
     const card=document.createElement("article");card.className="home-recent-card";
-    card.innerHTML=`<div class="home-recent-media"><img src="${p.imageData||""}" alt="${esc(p.name)}"></div><div class="home-recent-body"><div class="home-recent-title">${esc(p.name)}</div><div class="home-recent-price">${esc(p.price||"")}</div><div class="home-recent-stock">${statusText}</div>${variants.length?`<select class="home-recent-variant">${variants.map(v=>`<option value="${esc(v.name)}" ${variantAvailableStock(p,v.name)<=0?"disabled":""}>${esc(v.name)}｜${variantReserved(p,v.name)>0?`可購 ${variantAvailableStock(p,v.name)}・預訂 ${variantReserved(p,v.name)}`:`庫存 ${v.stock}`}</option>`).join("")}</select>`:""}<div class="home-recent-actions"><input class="home-recent-qty" type="number" inputmode="numeric" pattern="[0-9]*" min="1" max="${Math.max(1,limit)}" value="1" ${sold||limit<=0?"disabled":""}><button class="btn home-recent-add" type="button" ${sold||limit<=0?"disabled":""}>${sold||limit<=0?"售完":"加入購物車"}</button></div></div>`;
+    card.innerHTML=`<div class="home-recent-media"><img src="${p.imageData||""}" alt="${esc(p.name)}"></div><div class="home-recent-body"><div class="home-recent-title">${esc(p.name)}</div><div class="home-recent-price">${esc(p.price||"")}</div><div class="home-recent-stock">${statusText}</div>${variants.length?`<select class="home-recent-variant">${variants.map(v=>`<option value="${esc(v.name)}" ${variantAvailableStock(p,v.name)<=0?"disabled":""}>${esc(v.name)}｜${displaySaleStock(variantAvailableStock(p,v.name),variantReserved(p,v.name),true)}</option>`).join("")}</select>`:""}<div class="home-recent-actions"><input class="home-recent-qty" type="number" inputmode="numeric" pattern="[0-9]*" min="1" max="${Math.max(1,limit)}" value="1" ${sold||limit<=0?"disabled":""}><button class="btn home-recent-add" type="button" ${sold||limit<=0?"disabled":""}>${sold||limit<=0?"售完":"加入購物車"}</button></div></div>`;
     const sel=card.querySelector(".home-recent-variant"),btn=card.querySelector(".home-recent-add"),img=card.querySelector("img");
     let qty=makeMobileQtyPicker(card.querySelector(".home-recent-qty"));
     if(sel){sel.value=defaultVariant;sel.onchange=()=>{const lim=variantAvailableStock(p,sel.value);setQtyPickerLimit(qty,lim);btn.disabled=sold||lim<=0;btn.textContent=sold||lim<=0?"售完":"加入購物車";const v=variants.find(x=>x.name===sel.value);if(img)img.src=v?.imageData||p.imageData||"";};}
@@ -3362,7 +3367,7 @@ $("#productCount").textContent=`${list.length} 件商品`;
       ? (p.purchaseQtyText ? `需求 ${p.purchaseQtyText}` : (limit===0 ? "已收齊" : limit<=2 ? `還缺 ${limit}` : `需求 ${limit}`))
       : isExchange
         ? (sold ? "已換出" : reserved ? "交換預定中" : limit===0 ? "已換出" : `可交換 ${limit}`)
-        : (sold ? "售完" : reserved ? "已預訂" : limit===0 ? (reservedQty>0?`可購買 0｜預訂 ${reservedQty}`:"已售完") : reservedQty>0 ? `可購買 ${limit}｜預訂 ${reservedQty}` : `庫存 ${limit}`);
+        : (sold ? "售完" : reserved ? "已預訂" : limit===0 && reservedQty===0 ? "已售完" : displaySaleStock(limit,reservedQty));
 
     card.innerHTML=`
       <div class="card-media">
@@ -3370,7 +3375,7 @@ $("#productCount").textContent=`${list.length} 件商品`;
         ${p.demoVideoPath ? `<button type="button" class="video-badge" title="直接看展示影片"><span class="video-play">▶</span><span class="video-label">展示影片</span></button>` : ""}
       </div>
       <div class="card-body">
-        <div class="badge-row"><span class="badge">${esc(p.category)}</span>${isNewActive(p)?`<span class="new-badge">新品</span>`:""}${reserved?`<span class="reserved-badge">已預訂</span>`:""}${!reserved&&reservedQty>0?`<span class="reserved-qty-note">預訂 ${reservedQty}</span>`:""}${sold?`<span class="sold-badge">${isExchange?"已換出":"售完"}</span>`:""}</div>
+        <div class="badge-row"><span class="badge">${esc(p.category)}</span>${isNewActive(p)?`<span class="new-badge">新品</span>`:""}${reserved?`<span class="reserved-badge">已預訂</span>`:""}${!reserved&&reservedQty>0?`<span class="reserved-qty-note">預訂 ${!isAdmin()&&reservedQty>10?"10+":reservedQty}</span>`:""}${sold?`<span class="sold-badge">${isExchange?"已換出":"售完"}</span>`:""}</div>
         ${isExchange ? (()=>{
           const offers=(Array.isArray(p.exchangeOffers)&&p.exchangeOffers.length
             ? p.exchangeOffers
@@ -3436,7 +3441,7 @@ $("#productCount").textContent=`${list.length} 件商品`;
         `:`
           ${isExchange ? `<div class="exchange-note">若要交換請私訊我DC</div>` : `
           ${variants.length
-  ? `<div class="variant-picker"><span>款式</span><select class="variant-select">${variants.map(v=>{const av=isBuy?v.stock:variantAvailableStock(p,v.name), rv=isBuy?0:variantReserved(p,v.name);return `<option value="${esc(v.name)}" ${av===0?"disabled":""}>${esc(v.name)}｜${isBuy?`需求 ${v.stock}`:(rv>0?`可購 ${av}・預訂 ${rv}`:`庫存 ${v.stock}`)}</option>`}).join("")}</select></div>`
+  ? `<div class="variant-picker"><span>款式</span><select class="variant-select">${variants.map(v=>{const av=isBuy?v.stock:variantAvailableStock(p,v.name), rv=isBuy?0:variantReserved(p,v.name);return `<option value="${esc(v.name)}" ${av===0?"disabled":""}>${esc(v.name)}｜${isBuy?`需求 ${v.stock}`:displaySaleStock(av,rv,true)}</option>`}).join("")}</select></div>`
   : `<div class="variant-picker variant-placeholder"><span>款式</span><select class="variant-select" disabled><option>無款式</option></select></div>`
 }
           <div class="buy-actions ${isBuy?"offer-actions":""}">
