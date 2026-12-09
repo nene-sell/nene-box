@@ -3257,15 +3257,19 @@ function renderHomeRecent(){
   const list=products.filter(p=>p.recentFeatured===true && !["收購區","交換區"].includes(String(p.category||""))).sort((a,b)=>((b?.createdAt?.seconds||0)-(a?.createdAt?.seconds||0))).slice(0,8);
   host.innerHTML="";
   list.forEach(p=>{
-    const sold=p.status==="sold" || getStock(p)<=0;
+    const totalStock=getStock(p);
+    const reservedQty=getReserved(p);
+    const totalAvailable=getAvailableStock(p);
+    const sold=reservedQty<=0 && (syncedEntry(p) ? totalStock<=0 : (p.status==="sold" || totalStock<=0));
+    const statusText=sold ? "售完" : reservedQty>0 ? `可購買 ${totalAvailable}｜預訂 ${reservedQty}` : totalAvailable===0 ? "已售完" : `庫存 ${totalAvailable}`;
     const variants=getVariants(p);
     const defaultVariant=(variants.find(v=>variantAvailableStock(p,v.name)>0)?.name||variants[0]?.name||"");
     const limit=variants.length ? variantAvailableStock(p,defaultVariant) : getAvailableStock(p);
     const card=document.createElement("article");card.className="home-recent-card";
-    card.innerHTML=`<div class="home-recent-media"><img src="${p.imageData||""}" alt="${esc(p.name)}"></div><div class="home-recent-body"><div class="home-recent-title">${esc(p.name)}</div><div class="home-recent-price">${esc(p.price||"")}</div><div class="home-recent-stock">${sold?"售完":`庫存 ${Math.max(0,limit)}`}</div>${variants.length?`<select class="home-recent-variant">${variants.map(v=>`<option value="${esc(v.name)}" ${variantAvailableStock(p,v.name)<=0?"disabled":""}>${esc(v.name)}</option>`).join("")}</select>`:""}<div class="home-recent-actions"><input class="home-recent-qty" type="number" inputmode="numeric" pattern="[0-9]*" min="1" max="${Math.max(1,limit)}" value="1" ${sold||limit<=0?"disabled":""}><button class="btn home-recent-add" type="button" ${sold||limit<=0?"disabled":""}>${sold||limit<=0?"售完":"加入購物車"}</button></div></div>`;
+    card.innerHTML=`<div class="home-recent-media"><img src="${p.imageData||""}" alt="${esc(p.name)}"></div><div class="home-recent-body"><div class="home-recent-title">${esc(p.name)}</div><div class="home-recent-price">${esc(p.price||"")}</div><div class="home-recent-stock">${statusText}</div>${variants.length?`<select class="home-recent-variant">${variants.map(v=>`<option value="${esc(v.name)}" ${variantAvailableStock(p,v.name)<=0?"disabled":""}>${esc(v.name)}｜${variantReserved(p,v.name)>0?`可購 ${variantAvailableStock(p,v.name)}・預訂 ${variantReserved(p,v.name)}`:`庫存 ${v.stock}`}</option>`).join("")}</select>`:""}<div class="home-recent-actions"><input class="home-recent-qty" type="number" inputmode="numeric" pattern="[0-9]*" min="1" max="${Math.max(1,limit)}" value="1" ${sold||limit<=0?"disabled":""}><button class="btn home-recent-add" type="button" ${sold||limit<=0?"disabled":""}>${sold||limit<=0?"售完":"加入購物車"}</button></div></div>`;
     const sel=card.querySelector(".home-recent-variant"),btn=card.querySelector(".home-recent-add"),img=card.querySelector("img");
     let qty=makeMobileQtyPicker(card.querySelector(".home-recent-qty"));
-    if(sel){sel.value=defaultVariant;sel.onchange=()=>{const lim=variantAvailableStock(p,sel.value);setQtyPickerLimit(qty,lim);btn.disabled=lim<=0;btn.textContent=lim<=0?"售完":"加入購物車";const v=variants.find(x=>x.name===sel.value);if(img)img.src=v?.imageData||p.imageData||"";};}
+    if(sel){sel.value=defaultVariant;sel.onchange=()=>{const lim=variantAvailableStock(p,sel.value);setQtyPickerLimit(qty,lim);btn.disabled=sold||lim<=0;btn.textContent=sold||lim<=0?"售完":"加入購物車";const v=variants.find(x=>x.name===sel.value);if(img)img.src=v?.imageData||p.imageData||"";};}
     if(img && p.imageData)img.onclick=()=>openPhotoLightbox(p);
     btn.onclick=async()=>{if(btn.disabled)return;let offer="";if(isBuyerOfferProduct(p)){const answer=await openBuyerOfferDialog(p,"");if(answer===null)return;offer=answer;}addToList(p,qty.value||1,"sale",sel?.value||"");if(offer){const target=cart.find(x=>x.id===p.id&&String(x.variant||"")===String(sel?.value||""));if(target)target.offerPrice=offer;renderCart();}render();};
     host.appendChild(card);
