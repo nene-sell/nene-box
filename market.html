@@ -1975,7 +1975,7 @@ body{background:linear-gradient(180deg,#f6ece8 0%,#efe2de 100%)!important}
 .screenshot-mode .cart-line-total{color:#8d5148!important}
 .order-reserved-tip{margin-top:10px;padding:9px 11px;border:1px solid #d7b7ae;border-radius:10px;background:#f3e3df;color:#79564e;font-size:12px;font-weight:800;line-height:1.5}
 </style>
-<style>.sale-price-coin{display:inline-block;width:1em;height:1em;vertical-align:-.12em;margin-right:.25em;color:inherit;}</style>
+<style>.sale-price-coin{display:inline-block;width:1.08em;height:1.08em;vertical-align:-.16em;margin-right:.25em;color:inherit;}</style>
 </head>
 <body>
 <header class="topbar">
@@ -3193,7 +3193,7 @@ function openBuyerOfferDialog(p,existingOffer=""){
 function isBuyerOfferProduct(p){ return !!p?.buyerOffer; }
 function salePriceCoin(p){
   if(isBuyerOfferProduct(p) || p.category==="收購區" || !/^\s*\d/.test(String(p.price||""))) return "";
-  return '<svg class="sale-price-coin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="10"/><path d="M12 6v12M15 9H10.5a1.5 1.5 0 0 0 0 3h3a1.5 1.5 0 0 1 0 3H9"/></svg>';
+  return '<svg class="sale-price-coin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="10"/><path d="M12 6v12M16 9h-6a1.5 1.5 0 0 0 0 3h4a1.5 1.5 0 0 1 0 3H8"/></svg>';
 }
 function productPriceLabel(p){ return isBuyerOfferProduct(p) ? "自出價" : String(p?.price||""); }
 function validateBuyerOffer(p,value){
