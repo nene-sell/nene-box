@@ -1975,7 +1975,7 @@ body{background:linear-gradient(180deg,#f6ece8 0%,#efe2de 100%)!important}
 .screenshot-mode .cart-line-total{color:#8d5148!important}
 .order-reserved-tip{margin-top:10px;padding:9px 11px;border:1px solid #d7b7ae;border-radius:10px;background:#f3e3df;color:#79564e;font-size:12px;font-weight:800;line-height:1.5}
 </style>
-<style>.sale-price-coin{display:inline-block;width:1.08em;height:1.08em;vertical-align:-.16em;margin-right:.25em;color:inherit;}</style>
+
 </head>
 <body>
 <header class="topbar">
@@ -3191,9 +3191,9 @@ function openBuyerOfferDialog(p,existingOffer=""){
 }
 
 function isBuyerOfferProduct(p){ return !!p?.buyerOffer; }
-function salePriceCoin(p){
+function salePricePrefix(p){
   if(isBuyerOfferProduct(p) || p.category==="收購區" || !/^\s*\d/.test(String(p.price||""))) return "";
-  return '<svg class="sale-price-coin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="10"/><path d="M12 6v12M16 9h-6a1.5 1.5 0 0 0 0 3h4a1.5 1.5 0 0 1 0 3H8"/></svg>';
+  return '價格：';
 }
 function productPriceLabel(p){ return isBuyerOfferProduct(p) ? "自出價" : String(p?.price||""); }
 function validateBuyerOffer(p,value){
@@ -3276,7 +3276,7 @@ function renderHomeRecent(){
     const defaultVariant=(variants.find(v=>variantAvailableStock(p,v.name)>0)?.name||variants[0]?.name||"");
     const limit=variants.length ? variantAvailableStock(p,defaultVariant) : getAvailableStock(p);
     const card=document.createElement("article");card.className="home-recent-card";
-    card.innerHTML=`<div class="home-recent-media"><img src="${p.imageData||""}" alt="${esc(p.name)}"></div><div class="home-recent-body"><div class="home-recent-title">${esc(p.name)}</div><div class="home-recent-price">${salePriceCoin(p)}${esc(p.price||"")}</div><div class="home-recent-stock">${statusText}</div>${variants.length?`<select class="home-recent-variant">${variants.map(v=>`<option value="${esc(v.name)}" ${variantAvailableStock(p,v.name)<=0?"disabled":""}>${esc(v.name)}｜${displaySaleStock(variantAvailableStock(p,v.name),variantReserved(p,v.name),true)}</option>`).join("")}</select>`:""}<div class="home-recent-actions"><input class="home-recent-qty" type="number" inputmode="numeric" pattern="[0-9]*" min="1" max="${Math.max(1,limit)}" value="1" ${sold||limit<=0?"disabled":""}><button class="btn home-recent-add" type="button" ${sold||limit<=0?"disabled":""}>${sold||limit<=0?"售完":"加入購物車"}</button></div></div>`;
+    card.innerHTML=`<div class="home-recent-media"><img src="${p.imageData||""}" alt="${esc(p.name)}"></div><div class="home-recent-body"><div class="home-recent-title">${esc(p.name)}</div><div class="home-recent-price">${salePricePrefix(p)}${esc(p.price||"")}</div><div class="home-recent-stock">${statusText}</div>${variants.length?`<select class="home-recent-variant">${variants.map(v=>`<option value="${esc(v.name)}" ${variantAvailableStock(p,v.name)<=0?"disabled":""}>${esc(v.name)}｜${displaySaleStock(variantAvailableStock(p,v.name),variantReserved(p,v.name),true)}</option>`).join("")}</select>`:""}<div class="home-recent-actions"><input class="home-recent-qty" type="number" inputmode="numeric" pattern="[0-9]*" min="1" max="${Math.max(1,limit)}" value="1" ${sold||limit<=0?"disabled":""}><button class="btn home-recent-add" type="button" ${sold||limit<=0?"disabled":""}>${sold||limit<=0?"售完":"加入購物車"}</button></div></div>`;
     const sel=card.querySelector(".home-recent-variant"),btn=card.querySelector(".home-recent-add"),img=card.querySelector("img");
     let qty=makeMobileQtyPicker(card.querySelector(".home-recent-qty"));
     if(sel){sel.value=defaultVariant;sel.onchange=()=>{const lim=variantAvailableStock(p,sel.value);setQtyPickerLimit(qty,lim);btn.disabled=sold||lim<=0;btn.textContent=sold||lim<=0?"售完":"加入購物車";const v=variants.find(x=>x.name===sel.value);if(img)img.src=v?.imageData||p.imageData||"";};}
@@ -3408,7 +3408,7 @@ $("#productCount").textContent=`${list.length} 件商品`;
           </div>`;
         })() : ""}
         <div class="card-title">${esc(p.name)}</div>
-        ${!isExchange?`<div class="price">${isBuy?"收購價：":salePriceCoin(p)}${esc(p.price)}</div>`:""}
+        ${!isExchange?`<div class="price">${isBuy?"收購價：":salePricePrefix(p)}${esc(p.price)}</div>`:""}
         ${!isBuy&&bulkDeal(p)?`<div class="bulk-deal">${esc((p.discountText||"").trim()||"任選")} ${bulkDeal(p).qty} 個總額 ${neatNum(bulkDeal(p).price)}${priceParts(p.price)?.unit?` ${esc(priceParts(p.price).unit)}`:""}</div>${dealHintText(p)?`<div class="deal-next-hint">${dealHintText(p)}</div>`:""}`:""}
         <div class="stock ${limit===0?"out":limit<=2?"low":""}">${statusText}</div>
 
