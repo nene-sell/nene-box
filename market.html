@@ -1395,6 +1395,12 @@ html.page-visible body{visibility:visible;}
 .admin-tools{display:flex;align-items:center;gap:8px}.orders-dialog{width:min(720px,94vw);max-height:88vh}.orders-dialog form{max-height:82vh;overflow:auto}.orders-help{color:var(--muted);margin-top:0}.orders-list{display:grid;gap:12px}.order-card{border:1px solid var(--line);border-radius:16px;padding:14px;background:rgba(255,255,255,.62)}.order-card-head{display:flex;justify-content:space-between;gap:10px;align-items:center}.order-status{font-size:12px;font-weight:800;padding:5px 9px;border-radius:999px;background:var(--panel2)}.status-pending{color:#8b5f35}.status-done{color:#58735b}.status-cancel{color:#9a6666}.order-sub{margin-top:7px;color:var(--muted);font-size:13px}.order-items{margin-top:10px;line-height:1.7}.order-total{margin-top:8px;font-weight:800}.order-actions{display:flex;gap:8px;margin-top:12px;flex-wrap:wrap}#ordersBtn{padding:8px 12px;border-radius:999px;position:relative}.orders-badge{display:inline-flex;align-items:center;justify-content:center;min-width:20px;height:20px;padding:0 6px;margin-left:5px;border-radius:999px;background:#c94f45;color:#fff;font-size:11px;font-weight:900;vertical-align:middle;box-shadow:0 0 0 2px #fff}.orders-badge.hidden{display:none}.order-delete{margin-left:auto}.order-admin-edit{margin-top:10px;padding:10px;border:1px solid var(--line);border-radius:12px;background:rgba(248,242,237,.72);display:grid;gap:8px}.order-admin-row{display:grid;grid-template-columns:130px minmax(0,1fr);gap:8px;align-items:center}.order-admin-row label{font-size:13px;font-weight:800;color:var(--text)}.order-admin-input{width:100%;box-sizing:border-box;border:1px solid var(--line);border-radius:9px;background:#fff;color:var(--text);padding:8px 10px;font:inherit}.order-admin-note{min-height:58px;resize:vertical}.order-admin-save{justify-self:end}@media(max-width:520px){#ordersBtn{font-size:12px;padding:7px 9px}.order-admin-row{grid-template-columns:1fr}.order-admin-save{width:100%}}
 </style>
 
+<style id="order-allocation-details-style">
+.order-allocation-details{margin-top:10px;padding:10px 12px;border:1px solid var(--line);border-radius:12px;background:#f4ebe3;font-size:13px;color:var(--text);display:grid;gap:8px}
+.order-allocation-group{display:grid;gap:4px;padding-top:7px;border-top:1px solid var(--line);overflow-wrap:anywhere}
+.order-allocation-row{display:flex;justify-content:space-between;gap:10px;align-items:baseline}
+.order-allocation-row strong{flex-shrink:0}
+</style>
 <style id="order-image-enhancement">
 .order-items{display:grid;gap:8px;margin-top:10px}
 .order-item-row{display:flex;align-items:center;gap:10px;padding:8px;border:1px solid var(--line);border-radius:10px;background:rgba(255,255,255,.55)}
@@ -5070,6 +5076,18 @@ async function checkoutSaleCart(orderInfo){
 let adminOrders=[];
 let stopOrdersListener=null;
 let ordersView="pending";
+function renderOrderAllocationDetails(order){
+  if(!isAdmin()||order.status!=="預定中")return "";
+  const allocations=Array.isArray(order.reservationAllocations)?order.reservationAllocations:[];
+  if(!allocations.length)return `<div class="order-allocation-details">配貨明細：目前沒有已儲存的配貨紀錄</div>`;
+  const groups=new Map();
+  for(const a of allocations){
+    const key=JSON.stringify([a.itemId||"",a.key||"",a.variant||""]);
+    if(!groups.has(key))groups.set(key,{name:a.itemName||(order.items||[]).find(i=>String(i.id)===String(a.itemId)&&String(i.variant||"")===String(a.variant||""))?.name||"商品",variant:a.variant||"",rows:[]});
+    groups.get(key).rows.push(a);
+  }
+  return `<div class="order-allocation-details"><b>配貨明細</b>${[...groups.values()].map(g=>`<div class="order-allocation-group"><b>${esc(g.name)}${g.variant?`／${esc(g.variant)}`:""}</b>${g.rows.map(a=>`<div class="order-allocation-row"><span>出貨帳號：${esc(a.label||a.accountId||"未設定")}${a.gameId&&a.gameId!==a.label?`（ID：${esc(a.gameId)}）`:""}</span><strong>${esc(String(a.qty))} 件</strong></div>`).join("")}</div>`).join("")}</div>`;
+}
 function renderOrders(){
   const box=$("#ordersList"), empty=$("#ordersEmpty");
   if(!box)return;
@@ -5104,6 +5122,7 @@ function renderOrders(){
       ${o.tradeId?`<div class="order-extra"><b>交易 ID：</b>${esc(o.tradeId)}</div>`:""}
       ${o.note?`<div class="order-extra"><b>留言：</b>${esc(o.note)}</div>`:""}
       <div class="order-items">${itemText||"—"}</div>
+      ${renderOrderAllocationDetails(o)}
       ${reservedOrder?`<div class="order-reserved-tip">✓ 已完成手動配貨｜交易完成後請按下方「完成交易並扣庫存」</div>`:""}
       <div class="order-total">原訂單金額：${total}${o.actualAmount!==undefined&&o.actualAmount!==null&&String(o.actualAmount)!==""?`　｜　實際交易金額：${esc(String(o.actualAmount))}`:""}</div>
       <div class="order-admin-edit">
@@ -5227,7 +5246,7 @@ function chooseFulfillmentAccounts(order,rows){
     const submit=()=>{
       const allocations=[];
       for(const g of groups){
-        const picked=g.inputs.map(({account,input})=>({accountId:account.id,key:g.row.key,itemId:String(g.row.item.id||""),qty:Number(input.value),label:account.label,itemName:g.row.item.name||"商品",variant:g.row.item.variant||""})).filter(x=>x.qty>0);
+        const picked=g.inputs.map(({account,input})=>({accountId:account.id,key:g.row.key,itemId:String(g.row.item.id||""),qty:Number(input.value),label:account.label,gameId:account.gameId||"",itemName:g.row.item.name||"商品",variant:g.row.item.variant||""})).filter(x=>x.qty>0);
         if(picked.some(x=>!Number.isSafeInteger(x.qty))||picked.reduce((n,x)=>n+x.qty,0)!==g.row.qty)return;
         allocations.push(...picked);
       }
