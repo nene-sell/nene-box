@@ -2142,7 +2142,7 @@ body{background:linear-gradient(180deg,#f6ece8 0%,#efe2de 100%)!important}
         <div><strong>款式</strong><div class="variant-help">有不同顏色時再新增；一般商品不用設定。</div></div>
         <button id="addVariantBtn" class="btn" type="button">＋新增顏色</button>
       </div>
-      <div id="variantRows" class="variant-rows"></div>
+      <label style="margin:8px 0;color:#59463b"><select id="stockMode"><option value="independent">獨立庫存（預設）</option><option value="shared">共用庫存（選擇箱）</option></select></label><div id="variantRows" class="variant-rows"></div>
 
 <div class="field real-photo-field">
   <label>實體圖（選填）</label>
@@ -2765,10 +2765,11 @@ function getVariants(p){
     : [];
 }
 
+function sharedStock(p){return usesWarehouseStock(p)&&p?.sharedStock===true;}
 function getStock(p){
   const variants=getVariants(p);
   if(variants.length){
-    return variants.reduce((sum,v)=>sum+v.stock,0);
+    return sharedStock(p)?Math.max(0,...variants.map(v=>v.stock)):variants.reduce((sum,v)=>sum+v.stock,0);
   }
   if(usesWarehouseStock(p)){
     const synced=syncedEntry(p);
@@ -2787,7 +2788,7 @@ function variantStock(p,name){
 }
 function getReserved(p){
   const variants=getVariants(p);
-  if(variants.length) return variants.reduce((sum,v)=>sum+Math.min(v.stock,v.reserved||0),0);
+  if(variants.length) return sharedStock(p)?Math.min(getStock(p),Math.max(0,...variants.map(v=>v.reserved||0))):variants.reduce((sum,v)=>sum+Math.min(v.stock,v.reserved||0),0);
   const n=Number(syncedEntry(p)?.reserved ?? 0);
   return Number.isFinite(n) && n>0 ? Math.min(getStock(p),Math.floor(n)) : 0;
 }
@@ -2799,7 +2800,7 @@ function variantReserved(p,name){
   return v ? Math.min(v.stock,v.reserved||0) : 0;
 }
 function variantAvailableStock(p,name){
-  return Math.max(0,variantStock(p,name)-variantReserved(p,name));
+  return sharedStock(p)&&getVariants(p).some(v=>v.name===name)?getAvailableStock(p):Math.max(0,variantStock(p,name)-variantReserved(p,name));
 }
 
 function parsePrice(price){
@@ -2871,14 +2872,16 @@ async function setStockDirect(p, value){
   }
 }
 
+function sharedCartLimit(p,variant,list=cart){return Math.max(0,getAvailableStock(p)-list.filter(x=>x.id===p.id&&String(x.variant||"")!==String(variant||"")).reduce((n,x)=>n+Math.max(0,Number(x.qty)||0),0));}
 function addToList(p, qty, mode="sale", variant=""){
   const vs=getVariants(p);
   if(vs.length && !variant){toast("請先選擇顏色／款式");return;}
-  const limit=mode==="buy" ? (vs.length?variantStock(p,variant):getStock(p)) : (vs.length?variantAvailableStock(p,variant):getAvailableStock(p));
+  const limit=mode==="sale"&&sharedStock(p)?sharedCartLimit(p,variant):mode==="buy" ? (vs.length?variantStock(p,variant):getStock(p)) : (vs.length?variantAvailableStock(p,variant):getAvailableStock(p));
   const n=Math.max(1,Math.floor(Number(qty)||1));
   const list=mode==="buy"?offerCart:cart;
   const existing=list.find(x=>x.id===p.id && String(x.variant||"")===String(variant||""));
   if(limit<=0){toast(mode==="buy"?"這個款式已收齊":"這個款式已售完");return;}
+  if(mode==="sale" && sharedStock(p)&&n>limit){toast("共用庫存不足，請調整購買數量");return false;}
   if(mode==="sale" && window.matchMedia("(max-width: 600px)").matches && n>limit){toast("庫存不足，請調整購買數量");return false;}
   if(existing)existing.qty=Math.min(n,limit);
   else list.push({id:p.id,qty:Math.min(n,limit),variant:variant||""});
@@ -2896,6 +2899,7 @@ function renderCart(){
     const p=products.find(x=>x.id===item.id);
     return p && (buy ? p.category==="收購區" : p.category!=="收購區");
   });
+  if(!buy){const used=new Map();list=list.filter(item=>{const p=products.find(x=>x.id===item.id);if(!sharedStock(p))return true;const remaining=Math.max(0,getAvailableStock(p)-(used.get(p.id)||0));item.qty=Math.min(remaining,Math.max(0,Number(item.qty)||0));used.set(p.id,(used.get(p.id)||0)+item.qty);return item.qty>0;});}
   if(buy) offerCart=list; else cart=list;
 
   const listEl=$("#cartList");
@@ -2919,7 +2923,7 @@ function renderCart(){
     const p=products.find(x=>x.id===item.id);
     if(!p)return;
     const vs=getVariants(p);
-    const limit=buy ? (vs.length?variantStock(p,item.variant||""):getStock(p)) : (vs.length?variantAvailableStock(p,item.variant||""):getAvailableStock(p));
+    const limit=!buy&&sharedStock(p)?sharedCartLimit(p,item.variant,list):buy ? (vs.length?variantStock(p,item.variant||""):getStock(p)) : (vs.length?variantAvailableStock(p,item.variant||""):getAvailableStock(p));
     if(item.qty>limit)item.qty=limit;
     if(item.qty<1)return;
 
@@ -4209,7 +4213,7 @@ function addVariantRow(name="",stock=0,imageData="",reserved=0){
     }
   };
   $("#variantRows").appendChild(row);
-  if($("#warehouseLinkBox"))$("#warehouseLinkBox").style.display="none";
+  updateSharedEditor();
   row.querySelector(".variant-warehouse-search").addEventListener("input",()=>renderVariantWarehousePicker(row));
   row.querySelector(".variant-warehouse-select").addEventListener("change",()=>{
     row.dataset.warehouseKey=row.querySelector(".variant-warehouse-select").value;
@@ -4326,9 +4330,12 @@ function renderVariantWarehousePicker(row){
   sel.value=chosen;
   renderVariantWarehouseInfo(row);
 }
+function sharedEditor(){return $("#stockMode").value==="shared"&&usesWarehouseStock({category:$("#productCategory").value});}
+function updateSharedEditor(){const rows=$$(".variant-row",$("#variantRows"));const shared=sharedEditor();for(const row of rows)row.querySelector(".variant-warehouse-link").style.display=shared?"none":"";$("#warehouseLinkBox").style.display=rows.length&&!shared?"none":"";$("#warehouseLinkBox strong").textContent=shared?"🤎 共用庫存來源（所有款式）":"🤎 對應小倉倉道具（無款式商品）";}
+$("#stockMode").addEventListener("change",()=>{if(sharedEditor()){const keys=[...new Set($$(".variant-row",$("#variantRows")).map(r=>r.dataset.warehouseKey).filter(Boolean))];if(keys.length===1){$("#warehouseItemChoice").dataset.chosen=keys[0];$("#warehouseItemChoice").value=keys[0];showWarehouseChoice();}}updateSharedEditor();});
 function renderAllVariantWarehousePickers(){
   $$(".variant-row",$("#variantRows")).forEach(renderVariantWarehousePicker);
-  $("#warehouseLinkBox").style.display=$$(".variant-row",$("#variantRows")).length?"none":"";
+  updateSharedEditor();
 }
 function showWarehouseChoice(){
   const sel=$("#warehouseItemChoice"),query=$("#warehouseItemSearch").value.trim().toLocaleLowerCase();
@@ -4386,6 +4393,8 @@ async function loadWarehouseLinkForProduct(id){
     ]);
     if(warehouseCurrentProductId!==id)return false;
     sel.dataset.chosen=link?.exists()?syncKey(link.data().itemKey):"";
+    sel.value="";
+    if(sharedEditor()&&link?.exists()){const keys=[...new Set((link.data().variantLinks||[]).map(v=>syncKey(v.itemKey)).filter(Boolean))];if(keys.length===1)sel.dataset.chosen=keys[0];}
     const links=link?.exists()?(link.data().variantLinks||[]):[];
     $$(".variant-row",$("#variantRows")).forEach(row=>{
       const name=row.querySelector(".variant-name").value.trim();
@@ -4400,7 +4409,7 @@ async function loadWarehouseLinkForProduct(id){
     return false;
   }
 }
-async function saveWarehouseLink(id,variantLinks=[]){
+async function saveWarehouseLink(id,variantLinks=[],productPayload=null){
   await initializeReservationLedger();
   const select=$("#warehouseItemChoice"),key=variantLinks.length?"":syncKey(select.value||select.dataset.chosen||"");
   const variants=variantLinks.filter(v=>v.variant&&v.itemKey).map(v=>({variant:v.variant,itemKey:syncKey(v.itemKey)}));
@@ -4416,12 +4425,14 @@ async function saveWarehouseLink(id,variantLinks=[]){
     const active=Object.values(index.reservations||{}).flat().some(a=>String(a.itemId)===String(id));
     if(active&&!syncEqual(is.data()?.links?.[id],link))throw new Error("商品已有預訂配貨，請先取消相關預訂再改庫存連結。");
     syncCheckSize(index);const products=syncProjection(index,new Map(Object.entries(index.links)),ps.data()?.products||{});syncCheckSize(products);
+    if(productPayload)tx.update(doc(db,"products",id),productPayload);
     if(link)tx.set(ref,{...link,updatedAt:serverTimestamp()});else tx.delete(ref);
     syncWriteIndex(tx,inventoryIndexRef(),index);tx.set(inventoryPublicRef(),{products,updatedAt:new Date().toISOString()});
   });
 }
 
 function openProduct(p=null){
+  $("#stockMode").value=p?.sharedStock===true?"shared":"independent";
   $("#productDialogTitle").textContent=p?"編輯商品":"新增商品";
   $("#productId").value=p?.id||"";
   $("#warehouseItemChoice").dataset.chosen="";
@@ -4488,7 +4499,7 @@ function openProduct(p=null){
   $("#productDialog").showModal();
 }
 
-$("#productCategory").addEventListener("change",updateProductFormMode);
+$("#productCategory").addEventListener("change",()=>{updateProductFormMode();updateSharedEditor();});
 $("#addVariantBtn").onclick=()=>addVariantRow("",0,"");
 
 $("#productImage").addEventListener("change", async e=>{
@@ -4650,6 +4661,10 @@ $("#productForm").addEventListener("submit", async e=>{
       throw new Error("小倉倉連結尚未成功讀取，商品未儲存；請重新開啟商品後再試，避免原有連結遺失。");
     }
     const variants=collectVariants();
+    const shared=sharedEditor();
+    const sharedKey=syncKey($("#warehouseItemChoice").value||$("#warehouseItemChoice").dataset.chosen||"");
+    if(shared&&(!variants.length||!sharedKey))throw new Error("共用庫存請新增款式並選擇小倉倉來源");
+    if(shared&&new Set(variants.map(v=>v.name)).size!==variants.length)throw new Error("款式名稱不可重複");
     const existingProduct=id ? products.find(x=>x.id===id) : null;
     const wantsNew=!!$("#productIsNew")?.checked;
     const existingNewActive=existingProduct ? isNewActive(existingProduct) : false;
@@ -4657,6 +4672,7 @@ $("#productForm").addEventListener("submit", async e=>{
       ? (existingNewActive ? newUntilMsFor(existingProduct) : Date.now()+NEW_DURATION_MS)
       : null;
     const payload={
+      sharedStock:shared,
       category:$("#productCategory").value,
       name:isExchange ? cleanExchangeOffers[0].name : $("#productName").value.trim(),
       price:isExchange ? "交換" : ($("#productBuyerOffer")?.checked ? "自出價" : $("#productPrice").value.trim()),
@@ -4692,10 +4708,11 @@ $("#productForm").addEventListener("submit", async e=>{
       updatedAt:serverTimestamp()
     };
 
-    const variantLinks=$$(".variant-row",$("#variantRows")).map(r=>({variant:r.querySelector(".variant-name").value.trim(),itemKey:r.dataset.warehouseKey||""}));
+    const variantLinks=$$(".variant-row",$("#variantRows")).map(r=>({variant:r.querySelector(".variant-name").value.trim(),itemKey:shared?sharedKey:r.dataset.warehouseKey||""}));
+    if(shared)payload.stock=Math.max(0,Number($("#productStock").value)||0);
     let savedProductId=id;
     if(id){
-      await updateDoc(doc(db,"products",id),payload);
+      // Existing product is saved atomically with its inventory link below.
     }else{
       const added=await addDoc(collection(db,"products"),{
         ...payload,
@@ -4705,12 +4722,12 @@ $("#productForm").addEventListener("submit", async e=>{
       savedProductId=added.id;
     }
     try{
-      await saveWarehouseLink(savedProductId,variantLinks);
+      await saveWarehouseLink(savedProductId,variantLinks,id?payload:null);
       // saveWarehouseLink publishes refreshed linked stock without an all-account snapshot scan.
     }catch(linkError){
       console.error("商品已儲存，但小倉倉連結未成功",linkError);
       $("#productId").value=savedProductId;
-      throw new Error("商品已儲存，但小倉倉連結未成功；請確認連線後重新儲存。");
+      throw new Error(id?"商品與庫存連結未儲存："+(linkError.message||linkError):"商品已儲存，但小倉倉連結未成功；請確認連線後重新儲存。");
     }
 
     $("#productDialog").close();
@@ -5029,9 +5046,11 @@ async function checkoutSaleCart(orderInfo){
   // 免費版安全流程：買家只建立待交易訂單，不允許直接修改商品庫存。
   // 先用目前公開商品資料確認畫面上的庫存與訂單內容；真正扣庫存由管理員按「完成交易」時執行。
   const orderItems=[];
+  const sharedTotals=new Map();
   for(const item of items){
     const p=products.find(x=>String(x.id)===item.id);
     if(!p) throw new Error("有商品已下架，請重新整理購物車");
+    if(sharedStock(p)){const total=(sharedTotals.get(p.id)||0)+item.qty;sharedTotals.set(p.id,total);if(total>getAvailableStock(p))throw new Error(`「${p.name}」共用庫存不足`);}
     const variants=getVariants(p);
     if(variants.length){
       const v=variants.find(v=>v.name===item.variant);
@@ -5235,7 +5254,8 @@ function chooseFulfillmentAccounts(order,rows){
         g.sub.textContent=`已配 ${total}／${g.row.qty}`;
         g.sub.classList.toggle("fulfillment-error",!ok);
       }
-      counter.textContent=`整張訂單：已配 ${totalSelected}／${totalNeeded} 個`;
+      const sharedPicked=new Map();for(const g of groups)for(const {account,input} of g.inputs){const k=JSON.stringify([account.id,g.row.key]);const n=(sharedPicked.get(k)||0)+Number(input.value);sharedPicked.set(k,n);if(n>account.remaining)allGood=false;}
+      counter.textContent=`整張訂單：已配 ${totalSelected}／${totalNeeded} 個${allGood?"":"（請確認各帳號合計庫存）"}`;
       counter.classList.toggle("fulfillment-error",!allGood);
       confirmBtn.disabled=!allGood;
     };
