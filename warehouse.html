@@ -546,6 +546,7 @@
 <div class="actions"><button class="btn" onclick="ad.close()">取消</button><button class="btn primary" id="as">新增</button></div></dialog>
 <dialog id="editItemDlg"><div class="modal">
 <h3>修改道具</h3>
+<div id="editItemAccount" class="note" style="margin-top:0"></div>
 <div class="field"><label>名稱</label><input id="editItemName"></div>
 <div class="field"><label>分類</label><select id="editItemCat">
 <option value="家具">家具</option>
@@ -556,10 +557,11 @@
 <option value="寵物">寵物</option>
 </select></div>
 <div class="field" id="editItemGenderField"><label>限制</label><select id="editItemGender">
-<option value="限男">限男</option><option value="限女">限女</option>
+<option value="限男">限男</option><option value="限女">限女</option><option value="無限制">無限制</option>
 </select></div>
 <div class="field"><label>款式／顏色</label><input id="editItemVariant"></div>
-<div class="field"><label>數量</label><input id="editItemQty" type="number" min="1"></div>
+<div class="field"><label>數量</label><input id="editItemQty" type="number" min="0" step="1"></div>
+<div class="field"><label>圖片（不選擇則保留原圖）</label><img id="editItemPreview" alt="物品圖片預覽" style="display:none;width:110px;height:110px;object-fit:contain;border:1px solid var(--line);border-radius:10px;margin-bottom:7px"><input id="editItemImage" type="file" accept="image/*"></div>
 <div class="actions"><button class="btn" id="editItemCancel">取消</button><button class="btn primary" id="editItemSave">儲存修改</button></div>
 </div></dialog>
 <dialog id="transferItemDlg"><div class="modal">
@@ -748,6 +750,7 @@ const provider=new GoogleAuthProvider(), $=s=>document.querySelector(s);
 const ad=$("#ad"), batchAd=$("#batchAd"), idg=$("#idg"), shotDlg=$("#shotDlg"), editItemDlg=$("#editItemDlg");
 let d={accounts:[]}, active=null, currentUser=null, saving=false, activeCategory="家具", activeGender="", activeCandy="";
 let accountTypeFilter="", accountGenderFilter="";
+let itemMutationBusy=false, lastSearchRaw="", editItemTarget=null, editItemPreviewUrl="";
 const e=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const legacyRef=()=>doc(db,"users",ADMIN_UID,"inventory","main");
 const metaRef=()=>doc(db,"users",ADMIN_UID,"inventory","meta");
@@ -1199,7 +1202,7 @@ function requestMetaSync(){syncPending=true;clearTimeout(syncRetryTimer);syncRet
 function warehouseHasDraft(){return (d.accounts||[]).some(a=>{const b=accountBaselines.get(String(a.id));if(!b)return true;const c=accountDiff(a,b);return c.edits.length||Object.keys(c.patch).length});}
 async function synchronizeWarehouse(){
   if(!syncPending||syncBusy||!currentUser||!migrationReady)return;
-  if(saving||activeRestoreJournal?.status==='running'||accountWriteChains.size||document.querySelector('dialog[open]')||warehouseHasDraft()){clearTimeout(syncRetryTimer);syncRetryTimer=setTimeout(()=>void synchronizeWarehouse(),1200);return;}
+  if(saving||itemMutationBusy||activeRestoreJournal?.status==='running'||accountWriteChains.size||document.querySelector('dialog[open]')||warehouseHasDraft()){clearTimeout(syncRetryTimer);syncRetryTimer=setTimeout(()=>void synchronizeWarehouse(),1200);return;}
   syncBusy=true;
   try{
     const ms=await getDoc(metaRef()),meta=ms.data()||{},version=syncMetaVersion(meta),plan=warehouseReadPlan(meta,validatedMetaDescriptor);
@@ -1328,7 +1331,7 @@ function render(){
   $("#accounts").innerHTML=shownAccounts.length?shownAccounts.map(x=>`<div class="acc ${x.id===active?"active":""}" data-id="${x.id}"><span>${e(x.number||x.name||"未命名")} ${x.gameId?`｜${e(x.gameId)}`:""}${accountHasTempShots(x)?`<i class="accTempDot" title="有臨時截圖"></i>`:""}<br><small>${e(x.accountType||"主要培養")}${x.accountGender?`｜${e(x.accountGender)}`:""}</small></span><span style="display:flex;align-items:center;gap:6px"><small>${(x.items||[]).filter(i=>!noQuantityCategories.has(i.category)).reduce((n,i)=>n+(Number(i.qty)||0),0)}件</small></span></div>`).join(""):'<div class="empty">這個分類目前沒有帳號</div>';
   document.querySelectorAll(".acc").forEach(x=>x.onclick=()=>{
     const oldAccount=cur();
-    if(oldAccount&&!warehouseReviewState){captureResourceInputs(oldAccount);clearTimeout(resourceSaveTimer);persistResourceAccount(String(oldAccount.id));}
+    if(oldAccount&&!warehouseReviewState){captureResourceInputs(oldAccount);clearTimeout(resourceSaveTimer);resourcePendingAccountId=null;persistResourceAccount(String(oldAccount.id));}
     active=x.dataset.id;render();
   });
   $("#title").textContent=a?`帳號 ${a.number||a.name||""}${a.gameId?`｜${a.gameId}`:""}｜物品庫`:"請先選擇帳號";
@@ -1377,32 +1380,10 @@ function render(){
     setTimeout(()=>$("#transferAccountSearch").focus(),30);
   });
   document.querySelectorAll(".editItem").forEach(b=>b.onclick=()=>{
-    const a=cur(), i=+b.dataset.i, x=a.items[i];
-    editItemDlg.dataset.index=i;
-    $("#editItemName").value=x.name||"";
-    $("#editItemCat").value=x.category||"家具";
-    $("#editItemGender").value=x.gender||"限男";
-    $("#editItemVariant").value=x.variant||"";
-    $("#editItemQty").value=x.qty||1;
-    $("#editItemGenderField").style.display=(x.category==="戒指"||x.category==="作物")?"block":"none";
-    editItemDlg.showModal();
+    const a=cur(),x=a?.items?.[+b.dataset.i];if(a&&x)openInventoryItemEdit(a.id,x._itemId);
   });
-  document.querySelectorAll(".deleteItem").forEach(b=>b.onclick=async()=>{
-    const a=cur(),i=+b.dataset.i,x=a?.items?.[i]; if(!a||!x)return;
-    if(!confirm(`確定刪除「${x.name}${x.variant?"－"+x.variant:""}」？`))return;
-    const removed=a.items.splice(i,1)[0];
-    render();
-    try{
-      await persistAccount(a);
-      d.updated=new Date().toISOString();
-      await writeWarehouseMeta({schemaVersion:MIGRATION_VERSION,migratedFromLegacy:true,updated:d.updated},{merge:true});
-      $("#su").textContent=d.updated;
-    }catch(err){
-      a.items.splice(i,0,removed);
-      render();
-      console.error(err);
-      alert("刪除失敗，已還原物品。\n"+(err?.message||String(err)));
-    }
+  document.querySelectorAll(".deleteItem").forEach(b=>b.onclick=()=>{
+    const a=cur(),x=a?.items?.[+b.dataset.i];if(a&&x)void deleteInventoryItem(a.id,x._itemId);
   });
   let all=d.accounts.flatMap(a=>(a.items||[]).filter(x=>x.category!=="糖果"&&x.category!=="糖果數量"));
   const inventoryTotals=all.filter(x=>!noQuantityCategories.has(x.category));
@@ -1410,6 +1391,7 @@ function render(){
   $("#sk").textContent=new Set(inventoryTotals.map(x=>x.name+"|"+x.variant)).size;
   $("#sq").textContent=inventoryTotals.reduce((n,x)=>n+(Number(x.qty)||0),0);
   $("#su").textContent=d.updated||"尚未";
+  if(lastSearchRaw)search(lastSearchRaw);
 }
 
 function renderTransferTargets(q=""){
@@ -1474,54 +1456,161 @@ $("#transferItemConfirm").onclick=async()=>{
     alert("轉移失敗，原本兩個帳號的庫存已還原。\n"+(err?.message||String(err)));
   }
 };
+// All edit/delete entry points refer to the actual account and item document,
+// not the selected account, names, group totals or an array position.
+function inventoryItemTarget(accountId,itemId){
+  if(!accountId||!itemId)return null;
+  const a=d.accounts.find(a=>String(a.id)===String(accountId));
+  const i=a?.items?.findIndex(x=>String(x._itemId||"")===String(itemId))??-1;
+  return i<0?null:{a,i,x:a.items[i]};
+}
+function inventoryItemCanChange(){
+  if(!currentUser||!migrationReady||!linkedItemsReady||warehouseReviewState){
+    alert("庫存尚未完成載入或目前為唯讀模式，暫時不能修改／刪除。");return false;
+  }
+  if(itemMutationBusy||saving||syncBusy||accountWriteChains.size||resourcePendingAccountId){
+    alert("庫存正在同步或儲存，請稍候再操作。");return false;
+  }
+  return true;
+}
+function inventoryItemLabel(a){return `${a.number||a.name||"未命名"}${a.gameId?"｜"+a.gameId:""}`;}
+function showEditItemPreview(src){
+  if(editItemPreviewUrl){URL.revokeObjectURL(editItemPreviewUrl);editItemPreviewUrl="";}
+  const img=$("#editItemPreview");
+  if(src){img.src=src;img.style.display="block";}
+  else{img.removeAttribute("src");img.style.display="none";}
+}
+function openInventoryItemEdit(accountId,itemId){
+  if(!inventoryItemCanChange())return;
+  const t=inventoryItemTarget(accountId,itemId);
+  if(!t)return alert("找不到原本道具，請重新搜尋或同步後再操作。");
+  const {a,x}=t;
+  editItemTarget={accountId:String(a.id),itemId:String(x._itemId),original:syncClone(x)};
+  $("#editItemAccount").textContent="帳號："+inventoryItemLabel(a);
+  $("#editItemName").value=x.name||"";
+  $("#editItemCat").value=syncCategory(x.category)||"家具";
+  $("#editItemGender").value=x.gender||"限男";
+  if(!$("#editItemGender").value)$("#editItemGender").value="限男";
+  $("#editItemVariant").value=x.variant||"";
+  $("#editItemQty").value=x.qty??1;
+  $("#editItemImage").value="";
+  showEditItemPreview(x.image||"");
+  $("#editItemCat").onchange();
+  editItemDlg.showModal();
+}
 $("#editItemCat").onchange=()=>{const c=$("#editItemCat").value;$("#editItemGenderField").style.display=(c==="戒指"||c==="作物")?"block":"none"};
-$("#editItemCancel").onclick=()=>editItemDlg.close();
-$("#editItemSave").onclick=async()=>{
-  const a=cur(),i=+editItemDlg.dataset.index,x=a?.items?.[i];
-  if(!x)return;
-  const name=$("#editItemName").value.trim();
-  if(!name)return alert("請輸入道具名稱");
-  const cat=$("#editItemCat").value;
-  x.name=name;
-  x.category=cat;
-  x.gender=(cat==="戒指"||cat==="作物")?$("#editItemGender").value:"";x.candyType="";
-  x.variant=$("#editItemVariant").value.trim();
-  x.qty=Math.max(1,+$("#editItemQty").value||1);
-  await rememberItemName(x.image,x.name,x.variant);
-  editItemDlg.close();
-
-  // 立刻更新目前畫面，不用切換帳號才看到新數量／名稱。
-  render();
-
-  try{
-    // 修改單一道具只儲存目前帳號，不再為一個修改重寫全部帳號。
-    d.updated=new Date().toISOString();
-    await persistAccount(a);
-    await writeWarehouseMeta({
-      schemaVersion:MIGRATION_VERSION,
-      migratedFromLegacy:true,
-      updated:d.updated
-    },{merge:true});
-
-    // 有圖片的道具同步保存辨識記憶。
-    if(x.image){
-      const related=(d.itemMemory||[]).filter(m=>
-        String(m.name||"")===String(x.name||"") &&
-        String(m.variant||"")===String(x.variant||"")
-      );
-      for(let j=0;j<related.length;j++){
-        const m=related[j];
-        const idx=(d.itemMemory||[]).indexOf(m);
-        await setDoc(memoryRef(stableMemoryId(m,idx<0?j:idx)),m);
-      }
-    }
-    await markRecognitionMemorySaved();
-    $("#su").textContent=d.updated;
-  }catch(err){
-    console.error(err);
-    alert("修改道具儲存失敗｜"+(err?.code||"unknown")+"\n"+(err?.message||String(err)));
+$("#editItemImage").onchange=()=>{
+  const file=$("#editItemImage").files?.[0];
+  showEditItemPreview(editItemTarget?.original?.image||"");
+  if(file){
+    editItemPreviewUrl=URL.createObjectURL(file);
+    $("#editItemPreview").src=editItemPreviewUrl;
+    $("#editItemPreview").style.display="block";
   }
 };
+function setInventoryEditorBusy(busy){
+  for(const el of editItemDlg.querySelectorAll("button,input,select"))el.disabled=busy;
+  $("#editItemSave").textContent=busy?"儲存中…":"儲存修改";
+}
+$("#editItemCancel").onclick=()=>{if(!itemMutationBusy)editItemDlg.close()};
+editItemDlg.addEventListener("cancel",ev=>{if(itemMutationBusy)ev.preventDefault()});
+editItemDlg.addEventListener("close",()=>{
+  editItemTarget=null;
+  $("#editItemImage").value="";
+  showEditItemPreview("");
+});
+// Roll back only the targeted local item on an unsuccessful inventory transaction.
+// Once acknowledged, never undo the display because a later memory/meta write fails.
+async function commitInventoryItemChange(target,next){
+  const t=inventoryItemTarget(target.accountId,target.itemId);
+  if(!t||!syncEqual(t.x,target.original))throw new Error("道具已變更，請關閉後重新操作。");
+  const {a,i,x}=t;
+  if(!currentUser||!migrationReady||!linkedItemsReady||warehouseReviewState||syncBusy||saving||accountWriteChains.size||resourcePendingAccountId)throw new Error("庫存正在同步或尚未就緒，請稍候再操作。");
+  const base=accountBaselines.get(String(a.id));
+  const baseItem=base?.items?.find(v=>String(v._itemId)===String(target.itemId));
+  if(!baseItem||!syncEqual(cleanItem(baseItem),cleanItem(x)))throw new Error("這個道具有尚未同步的變更，請同步後再操作。");
+  // Submit only the intended item delta against the acknowledged account baseline.
+  // Other in-memory drafts are retained by persistAccountGroupNow, not committed here.
+  const draft={...base,items:base.items.flatMap(v=>String(v._itemId)===String(target.itemId)?(next===null?[]:[next]):[v])};
+  const before=syncClone(x);
+  if(next===null)a.items.splice(i,1);else a.items[i]=next;
+  try{await persistAccount(draft);}
+  catch(err){
+    const local=d.accounts.find(v=>String(v.id)===String(target.accountId));
+    if(local){
+      const pos=local.items.findIndex(v=>String(v._itemId)===String(target.itemId));
+      if(next===null&&pos<0)local.items.splice(Math.min(i,local.items.length),0,before);
+      else if(pos>=0&&syncEqual(local.items[pos],next))local.items[pos]=before;
+    }
+    throw err;
+  }
+  d.updated=new Date().toISOString();
+}
+async function updateEditedItemMemory(x){
+  if(!x.image)return;
+  const previous=new Map((d.itemMemory||[]).map((m,i)=>[stableMemoryId(m,i),JSON.stringify(syncStable(m))]));
+  await rememberItemName(x.image,x.name,x.variant);
+  const changed=(d.itemMemory||[]).map((m,i)=>({m,id:stableMemoryId(m,i)}))
+    .filter(({m,id})=>previous.get(id)!==JSON.stringify(syncStable(m)));
+  // Only this edit's changed recognition records, never the whole memory collection.
+  for(const {m,id} of changed)await setDoc(memoryRef(id),m);
+  if(changed.length)await markRecognitionMemorySaved();
+}
+$("#editItemSave").onclick=async()=>{
+  if(!inventoryItemCanChange())return;
+  const target=editItemTarget,t=target&&inventoryItemTarget(target.accountId,target.itemId);
+  if(!t||!syncEqual(t.x,target.original))return alert("道具已變更，請關閉後重新操作。");
+  const name=$("#editItemName").value.trim(),cat=$("#editItemCat").value,qty=Number($("#editItemQty").value);
+  if(!name)return alert("請輸入道具名稱");
+  if(!cat)return alert("請選擇分類");
+  if($("#editItemQty").value.trim()===""||!Number.isSafeInteger(qty)||qty<0)return alert("數量請輸入 0 或正整數。");
+  const next={...t.x,name,category:cat,gender:(cat==="戒指"||cat==="作物")?$("#editItemGender").value:"",candyType:"",variant:$("#editItemVariant").value.trim(),qty};
+  let committed=false;
+  itemMutationBusy=true;setInventoryEditorBusy(true);
+  try{
+    const file=$("#editItemImage").files?.[0];
+    if(file)next.image=await compressTempShot(file);
+    if(!currentUser||!migrationReady||warehouseReviewState)throw new Error("庫存尚未就緒。");
+    if(!syncEqual(target.original,next)){
+      await commitInventoryItemChange(target,next);
+      committed=true;
+      await writeWarehouseMeta({schemaVersion:MIGRATION_VERSION,migratedFromLegacy:true,updated:d.updated},{merge:true});
+      if(next.image&&(!syncEqual(next.image,target.original.image)||next.name!==target.original.name||next.variant!==target.original.variant)){
+        await updateEditedItemMemory(next);
+      }
+    }
+    editItemDlg.close();
+  }catch(err){
+    console.error(err);
+    if(committed){
+      editItemDlg.close();
+      alert("道具庫存已儲存，但後續設定或辨識記憶同步失敗。請勿重複修改數量。\n"+(err?.message||String(err)));
+    }else alert("修改未完成，原庫存已保留／還原。\n"+(err?.message||String(err)));
+  }finally{
+    setInventoryEditorBusy(false);itemMutationBusy=false;render();
+  }
+};
+async function deleteInventoryItem(accountId,itemId){
+  if(!inventoryItemCanChange())return;
+  const t=inventoryItemTarget(accountId,itemId);
+  if(!t)return alert("找不到原本道具，請重新搜尋或同步後再操作。");
+  const {a,x}=t;
+  const target={accountId:String(a.id),itemId:String(x._itemId),original:syncClone(x)};
+  if(!confirm(`確定刪除以下道具？\n帳號：${inventoryItemLabel(a)}\n道具：${x.name}${x.variant?"－"+x.variant:""}\n分類：${x.category||"未分類"}${x.gender?"／"+x.gender:""}\n數量：${x.qty}\n只刪除這個帳號的這筆庫存。`))return;
+  itemMutationBusy=true;
+  const appNode=$("#app"),wasInert=appNode.inert;appNode.inert=true;
+  let committed=false;
+  try{
+    await commitInventoryItemChange(target,null);
+    committed=true;
+    await writeWarehouseMeta({schemaVersion:MIGRATION_VERSION,migratedFromLegacy:true,updated:d.updated},{merge:true});
+  }catch(err){
+    console.error(err);
+    alert((committed?"道具已刪除，但後續設定同步未完成，請勿重複刪除。":"刪除未完成，原庫存已保留／還原。")+"\n"+(err?.message||String(err)));
+  }finally{
+    itemMutationBusy=false;appNode.inert=wasInert;render();
+  }
+}
 document.querySelectorAll(".catTab").forEach(btn=>btn.onclick=()=>{
   activeCategory=btn.dataset.cat||"家具";
   activeGender=(activeCategory==="戒指"||activeCategory==="作物")?"限男":"";
@@ -1984,12 +2073,14 @@ $("#resFragmentMonth").addEventListener("change",()=>{
   persistResourceAccount(String(a.id));
 });
 
-function search(){
-  // 每次搜尋都重新讀取目前輸入值與最新庫存，不沿用上一次結果。
+function search(keyword){
+  // Always use in-memory inventory. Refresh the last submitted keyword on render.
+  // Do not change text the user is currently typing.
   const input=$("#q");
   const results=$("#results");
   const grandTotal=$("#grandTotal");
-  const raw=String(input?.value||"").trim();
+  const raw=String(keyword??input?.value??"").trim();
+  lastSearchRaw=raw;
   const q=raw.toLocaleLowerCase("zh-TW");
 
   // 先清掉上一輪搜尋畫面，確保可連續搜尋任意次。
@@ -2002,7 +2093,7 @@ function search(){
   const r=[];
   d.accounts.forEach(a=>(a.items||[]).forEach(x=>{
     const hay=[x.name,x.variant,x.category,x.gender,x.candyType].filter(Boolean).join(" ").toLowerCase();
-    if(hay.includes(q) && Number(x.qty)>0) r.push({account:a.name||a.number||"",gameId:a.gameId||"",...x});
+    if(hay.includes(q) && Number(x.qty)>0) r.push({...x,account:a.number||a.name||"",gameId:a.gameId||"",accountId:String(a.id),itemId:String(x._itemId||"")});
   }));
   const totalable=r.filter(x=>!noQuantityCategories.has(x.category));
   const total=totalable.reduce((n,x)=>n+(Number(x.qty)||0),0);
@@ -2027,8 +2118,16 @@ function search(){
     $("#results").innerHTML='<div class="empty">找不到符合的道具</div>';
   }else{
     const summary=[...groups.values()].map(x=>`<div class="row"><span>${e(x.name||"未命名")}${x.variant?"－"+e(x.variant):""}｜${e(x.category||"未分類")}${x.gender?"／"+e(x.gender):""}</span><b>共 × ${x.qty}</b></div>`).join("");
-    const details=r.map(x=>`<div class="row"><span>${e(x.account)}${x.gameId?"｜"+e(x.gameId):""}｜${e(x.name||"未命名")}${x.variant?"－"+e(x.variant):""}</span><b>× ${Number(x.qty)||0}</b></div>`).join("");
-    $("#results").innerHTML=`<b>道具總計</b>${summary}<div style="border-top:1px dashed var(--line);margin:10px 0"></div><b>各 ID 庫存</b>${details}`;
+    const details=r.map((x,i)=>`<div class="row" style="align-items:center;gap:8px"><span style="min-width:0;overflow-wrap:anywhere">${e(x.account)}${x.gameId?"｜"+e(x.gameId):""}｜${e(x.name||"未命名")}${x.variant?"－"+e(x.variant):""}<span class="meta" style="display:block">${e(x.category||"未分類")}${x.gender?"／"+e(x.gender):""}</span></span><span style="display:flex;flex-wrap:wrap;justify-content:flex-end;align-items:center;gap:6px;flex-shrink:0"><b>× ${Number(x.qty)||0}</b><button class="mini" type="button" data-search-edit="${i}" ${!x.itemId||warehouseReviewState?"disabled":""}>修改</button><button class="mini del" type="button" data-search-delete="${i}" ${!x.itemId||warehouseReviewState?"disabled":""}>刪除</button></span></div>`).join("");
+    results.innerHTML=`<b>道具總計</b>${summary}<div style="border-top:1px dashed var(--line);margin:10px 0"></div><b>各 ID 庫存</b>${details}`;
+    results.querySelectorAll("[data-search-edit]").forEach(btn=>btn.onclick=()=>{
+      const x=r[Number(btn.dataset.searchEdit)];
+      if(x)openInventoryItemEdit(x.accountId,x.itemId);
+    });
+    results.querySelectorAll("[data-search-delete]").forEach(btn=>btn.onclick=()=>{
+      const x=r[Number(btn.dataset.searchDelete)];
+      if(x)void deleteInventoryItem(x.accountId,x.itemId);
+    });
   }
   $("#results").style.display="block";
 }
@@ -2046,6 +2145,7 @@ searchInput.addEventListener("keydown",ev=>{
 // 改完關鍵字後可直接再按搜尋；清空時同步收起舊結果。
 searchInput.addEventListener("input",()=>{
   if(!searchInput.value.trim()){
+    lastSearchRaw="";
     $("#results").innerHTML="";
     $("#results").style.display="none";
     $("#grandTotal").innerHTML="";
